@@ -1,6 +1,7 @@
 """The window: a Projects tab and a Categories & types tab."""
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 
@@ -18,6 +19,11 @@ from .uninstall import data_dir, uninstall
 
 CLONE = Path.home() / "pagesmith-site"
 PICTURES = "Pictures (*.png *.jpg *.jpeg *.webp *.gif)"
+
+
+def split_tags(text: str) -> list[str]:
+    """Tags are separated by semicolons or commas. A comma inside a number, as in 2,418, stays."""
+    return [t.strip() for t in re.split(r";|,(?!\d{3}\b)", text) if t.strip()]
 
 
 class MainWindow(QMainWindow):
@@ -103,7 +109,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.name, self.tagline = QLineEdit(), QLineEdit()
-        self.tags = QLineEdit(placeholderText="Python; GTK4; SQLite")
+        self.tags = QLineEdit(placeholderText="Python, GTK4, SQLite")
         self.category, self.kind, self.symbol = QComboBox(), QComboBox(), QComboBox()
         self.category.currentTextChanged.connect(lambda _: self.load_types(self.kind.currentText()))
         self.symbol.addItems(SYMBOLS)
@@ -421,7 +427,7 @@ class MainWindow(QMainWindow):
                                   "keep_updated": self.links.cellWidget(row, 2).isChecked()})
         return {"repo": self.current, "name": self.name.text().strip(), "tagline": self.tagline.text().strip(),
                 "description": self.description.toPlainText().strip(),
-                "tags": [t.strip() for t in self.tags.text().split(";") if t.strip()],
+                "tags": split_tags(self.tags.text()),
                 "category": self.category.currentText(), "type": self.kind.currentText(),
                 "symbol": self.symbol.currentText(), "install_notes": self.notes.text().strip(),
                 "downloads": downloads, "icon": self.icon_file, "screenshots": list(self.shot_paths)}
