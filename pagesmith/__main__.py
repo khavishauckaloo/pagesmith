@@ -20,13 +20,14 @@ def main() -> None:
     from PyQt5.QtGui import QIcon
     from PyQt5.QtWidgets import QApplication, QMessageBox
 
-    from .theme import QSS
+    from .theme import QSS, palette
     from .ui import MainWindow
 
     app = QApplication(sys.argv)
     app.setApplicationName("Pagesmith")
     app.setDesktopFileName("pagesmith")
     app.setStyle("Fusion")
+    app.setPalette(palette())
     app.setStyleSheet(QSS)
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.png"))))
     try:
@@ -34,7 +35,7 @@ def main() -> None:
     except (OSError, ValueError) as e:
         QMessageBox.critical(None, "Pagesmith", str(e))
         sys.exit(1)
-    window.show()
+    window.showMaximized()  # always fits, whatever the screen size and scaling
     sys.exit(app.exec_())
 
 

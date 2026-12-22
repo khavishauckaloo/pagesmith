@@ -1,4 +1,20 @@
 """The website's dark theme."""
+from PyQt5.QtGui import QColor, QPalette
+
+
+def palette() -> QPalette:
+    """Dark colours for what the style sheet cannot reach, such as the title bar Qt draws on Wayland."""
+    p = QPalette()
+    for role, colour in ((QPalette.Window, "#131313"), (QPalette.WindowText, "#eeeeee"), (QPalette.Base, "#181818"),
+                         (QPalette.AlternateBase, "#1f1f1f"), (QPalette.Text, "#eeeeee"), (QPalette.Button, "#181818"),
+                         (QPalette.ButtonText, "#eeeeee"), (QPalette.ToolTipBase, "#181818"),
+                         (QPalette.ToolTipText, "#eeeeee"), (QPalette.Highlight, "#444444"),
+                         (QPalette.HighlightedText, "#ffffff"), (QPalette.PlaceholderText, "#777777")):
+        p.setColor(role, QColor(colour))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        p.setColor(QPalette.Disabled, role, QColor("#777777"))
+    return p
+
 QSS = """
 * { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 13px; color: #eeeeee; }
 QMainWindow, QDialog, QWidget#root { background: #131313; }

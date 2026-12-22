@@ -24,7 +24,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.store = store or Store(data_dir(), CLONE)
         self.setWindowTitle("Pagesmith")
-        self.resize(1140, 840)
+        screen = QApplication.primaryScreen().availableGeometry()  # the size used when not maximised
+        self.resize(min(1140, screen.width() - 80), min(760, screen.height() - 140))
         self.current: str | None = None
         self.snapshot: dict | None = None  # the form as last loaded or saved
         self.icon_file = ""
