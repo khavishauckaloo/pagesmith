@@ -1,9 +1,10 @@
 """The window: a Projects tab and a Categories & types tab."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
-from PyQt5.QtCore import QSize, Qt, QTimer, QUrl
+from PyQt5.QtCore import QEventLoop, QSize, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PyQt5.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
                              QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListView, QListWidget,
@@ -33,6 +34,7 @@ class MainWindow(QMainWindow):
         self.uploads: dict[str, bytes] = {}  # pictures chosen but not saved yet
         self.deletes: list[str] = []
         self.message_edited = False
+        self.busy = False  # GitHub work is running in the background
 
         base = QWidget(objectName="root")
         outer = QVBoxLayout(base)
@@ -215,6 +217,43 @@ class MainWindow(QMainWindow):
             self.warn(str(e))
         finally:
             QApplication.restoreOverrideCursor()
+
+    def background(self, call):
+        """Runs slow GitHub work away from the window, so the desktop does not think the app has frozen.
+
+        The window keeps redrawing but takes no input until the work is done."""
+        result, error = [], []
+
+        def work():
+            try:
+                result.append(call())
+            except BaseException as e:
+                error.append(e)
+
+        thread = threading.Thread(target=work)
+        loop, timer = QEventLoop(), QTimer()
+        timer.timeout.connect(lambda: None if thread.is_alive() else loop.quit())
+        self.busy = True
+        self.centralWidget().setEnabled(False)
+        try:
+            thread.start()
+            timer.start(30)
+            loop.exec_()
+            thread.join()
+        finally:
+            timer.stop()
+            self.centralWidget().setEnabled(True)
+            self.busy = False
+        if error:
+            raise error[0]
+        return result[0]
+
+    def closeEvent(self, event) -> None:
+        if self.busy:  # closing halfway through could leave a publish unfinished
+            self.say("Still working with GitHub. Close the window when this has finished.", "info")
+            event.ignore()
+        else:
+            event.accept()
 
     def _dialog(self, call):
         QApplication.setOverrideCursor(Qt.ArrowCursor)
@@ -405,7 +444,11 @@ class MainWindow(QMainWindow):
             picture.loadFromData(self.uploads[path])
         else:
             try:
-                picture.load(str(self.store.picture(self.current, path)))
+                slug = self.current
+                if self.store.has_picture(slug, path):
+                    picture.load(str(self.store.picture(slug, path)))
+                else:  # first time: download it
+                    picture.load(str(self.background(lambda: self.store.picture(slug, path))))
             except Exception:  # shown as a name instead; offline or not pushed yet
                 pass
         return picture
@@ -456,7 +499,7 @@ class MainWindow(QMainWindow):
         if not files:
             return "No pictures chosen."
         try:  # never write over a picture that is already in the repository
-            there = self.store.github.files(slug, SHOT_DIR)
+            there = self.background(lambda: self.store.github.files(slug, SHOT_DIR))
         except Exception as e:
             raise ValueError(f"Could not look in {slug}/{SHOT_DIR}: {e}") from e
         bad = []
@@ -527,7 +570,8 @@ class MainWindow(QMainWindow):
         return "Link removed. Press Save to keep this change."
 
     def fill_links(self) -> str:
-        found = self.store.fill_downloads(self.need_current())
+        slug = self.need_current()
+        found = self.background(lambda: self.store.fill_downloads(slug))
         if self.links.rowCount() and not self.ask("Replace the links listed now with the files of the latest release?"):
             return "Links left as they were."
         self.links.setRowCount(0)
@@ -552,7 +596,7 @@ class MainWindow(QMainWindow):
         link = self.ask_text("Link or name of your repository:")
         if not link:
             return "Nothing added."
-        slug = self.store.add(link)
+        slug = self.background(lambda: self.store.add(link))
         self.filter.clear()
         self.refresh(slug)
         return f"Loaded {slug}. Check the details, press Save, then Publish."
@@ -578,7 +622,7 @@ class MainWindow(QMainWindow):
         done, failed = [], []
         for slug in slugs:
             try:
-                self.store.move_old_screenshot(slug)
+                self.background(lambda: self.store.move_old_screenshot(slug))
                 done.append(slug)
             except Exception as e:
                 failed.append(f"{slug}: {e}")
@@ -664,7 +708,7 @@ class MainWindow(QMainWindow):
     # ---------- sync, preview, publish ----------
     def sync(self) -> str:
         self.need_saved()
-        result = self.store.sync()
+        result = self.background(self.store.sync)
         later = 0
         for conflict in result["conflicts"]:
             what = conflict.get("slug", "The list of categories and types")
@@ -704,7 +748,8 @@ class MainWindow(QMainWindow):
     def publish(self) -> str:
         self.need_site()
         self.need_saved()
-        result = self.store.publish(self.message.text())
+        message = self.message.text()
+        result = self.background(lambda: self.store.publish(message))
         self.message_edited = False
         self.refresh()
         if result["warnings"]:

@@ -111,6 +111,11 @@ class Store:
             cached.write_bytes(found[0])
         return cached
 
+    def has_picture(self, slug: str, path: str) -> bool:
+        """Whether a picture can be shown without downloading it."""
+        uploads = self.state["changes"].get(slug, {}).get("uploads", {})
+        return path in uploads or (self.dir / "cache" / slug / path).is_file()
+
     def staged_path(self, slug: str, path: str) -> Path:
         folder = self.dir / "staged" / slug
         folder.mkdir(parents=True, exist_ok=True)
