@@ -1,2 +1,2 @@
-Pagesmith is a small desktop app for the Projects page of khavishauckaloo.github.io.
-Create, edit and delete project pages, then publish them, without writing HTML.
+Pagesmith is a small desktop app that manages the Projects section of khavishauckaloo.github.io:
+add your own repositories, edit their pages, screenshots and download links, then publish.

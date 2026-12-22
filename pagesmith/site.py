@@ -1,47 +1,35 @@
-"""Reads and writes the Projects pages of a local clone of the website."""
+"""Turns catalog.json into the website's static pages. No network, no git."""
 from __future__ import annotations
 
-import base64
+import hashlib
 import html
 import json
 import re
-import subprocess
-import time
-import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
-OWNER = "khavishauckaloo"
+from .model import OWNER, PLATFORMS, SHOT_DIR, check_slug, file_label, new_project, normalize
+
 BASE = f"https://{OWNER}.github.io/"
-SITE_REPO = f"https://github.com/{OWNER}/{OWNER}.github.io.git"
-CATEGORIES = {"Apps": "app", "Scripts": "script"}
-TYPES = {"": "", "Productivity": "productivity", "Privacy": "privacy", "Media": "media",
-         "Automation": "automation", "Developer tools": "developer-tools", "Encryption": "cryptography"}
-ICONS = ["code", "terminal", "clipboard", "clock", "mic", "lock", "camera", "box", "eye-off",
-         "zap", "globe", "server", "layout", "layers", "book"]
+CATALOG = "catalog.json"
 SITEMAPS = ("sitemap.xml", "sitemap-pages.xml")
 
 
-@dataclass
-class Project:
-    slug: str = ""
-    name: str = ""
-    tagline: str = ""
-    description: str = ""  # blank line between paragraphs, **bold**
-    chips: str = ""        # comma separated
-    category: str = "Apps"
-    kind: str = ""
-    icon: str = "code"
-    downloads: bool = True
+def load_catalog(root: Path) -> dict:
+    path = Path(root) / CATALOG
+    if not path.is_file():
+        raise ValueError("The website on GitHub has no catalog.json yet. Push the updated website first, then press Sync.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        categories = [{"name": str(c["name"]), "types": [str(t) for t in c["types"]]} for c in data["categories"]]
+        projects = [normalize(p, new_project(check_slug(p["repo"]))) for p in data["projects"]]
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"catalog.json on the website cannot be read: {e}") from e
+    return {"categories": categories, "projects": projects}
 
 
 def esc(text: str) -> str:
-    return html.escape(text, quote=True)
-
-
-def plain(fragment: str) -> str:
-    fragment = re.sub(r"</?strong>", "**", fragment)
-    return html.unescape(re.sub(r"<[^>]+>", "", fragment)).strip()
+    return html.escape(str(text), quote=True)
 
 
 def rich(text: str) -> str:
@@ -56,17 +44,19 @@ def icon_svg(name: str) -> str:
     return f'<svg class="i " aria-hidden="true"><use href="#i-{esc(name)}"/></svg>'
 
 
-def check_slug(slug: str) -> None:
-    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", slug):
-        raise ValueError("The repository name may only use letters, numbers, dots, dashes and underscores.")
+def raw_url(slug: str, path: str) -> str:
+    return f"https://raw.githubusercontent.com/{OWNER}/{slug}/HEAD/{quote(path)}"
 
 
-class Site:
-    def __init__(self, root: Path):
+class Renderer:
+    def __init__(self, root: Path, catalog: dict, images: dict | None = None):
+        """images maps (repo, path) to another address, used to preview pictures not uploaded yet."""
         self.root = Path(root)
+        self.catalog = catalog
+        self.images = images or {}
         missing = [f for f in ("projects.html", "work.html", "assets/data.js") if not (self.root / f).is_file()]
         if missing:
-            raise ValueError(f"This folder is not the website: {', '.join(missing)} not found.")
+            raise ValueError(f"This is not the website: {', '.join(missing)} not found.")
 
     def read(self, name: str) -> str:
         return (self.root / name).read_text(encoding="utf-8")
@@ -74,84 +64,118 @@ class Site:
     def write(self, name: str, text: str) -> None:
         path = self.root / name
         path.parent.mkdir(exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+            path.write_text(text, encoding="utf-8")
 
-    def page(self, slug: str) -> Path:
-        check_slug(slug)
-        return self.root / "projects" / f"{slug}.html"
+    def image(self, slug: str, path: str) -> str:
+        return self.images.get((slug, path)) or raw_url(slug, path)
 
-    # ---------- cards ----------
-    def cards(self) -> list[re.Match]:
-        return list(re.finditer(r'<a class="card"[^>]*?data-slug="([^"]+)".*?</a>', self.read("projects.html"), re.S))
+    def icon(self, p: dict, size: int) -> str:
+        img = ""
+        if p["icon"]:
+            img = (f'<img class="ai" src="{esc(self.image(p["repo"], p["icon"]))}" alt="" width="{size}" '
+                   f'height="{size}" onerror="this.remove()">')
+        return img + icon_svg(p["symbol"])
 
-    def slugs(self) -> list[str]:
-        return [m.group(1) for m in self.cards()]
+    def render(self) -> None:
+        self.projects_page()
+        for p in self.catalog["projects"]:
+            self.write(f"projects/{p['repo']}.html", self.project_page(p))
+        keep = {f"{p['repo']}.html" for p in self.catalog["projects"]}
+        for old in (self.root / "projects").glob("*.html"):
+            if old.name not in keep:
+                old.unlink()
+        self.search_list()
+        self.sitemaps()
+        self.every_page()
 
-    def load(self, slug: str) -> Project:
-        card = next(m.group(0) for m in self.cards() if m.group(1) == slug)
-        attr = lambda n: html.unescape((re.search(rf'data-{n}="([^"]*)"', card) or [None, ""])[1])
-        p = Project(slug=slug, category=attr("cat") or "Apps", kind=attr("type"),
-                    name=plain(re.search(r"<h3>(.*?)</h3>", card, re.S)[1]),
-                    tagline=plain(re.search(r"<p>(.*?)</p>", card, re.S)[1]))
-        icon = re.search(r'href="#i-([\w-]+)"', card)
-        p.icon = icon[1] if icon else "code"
-        if self.page(slug).is_file():
-            s = self.page(slug).read_text(encoding="utf-8")
-            chips = re.search(r'<ul class="chips">(.*?)</ul>', s, re.S)
-            p.chips = ", ".join(plain(c) for c in re.findall(r"<li>(.*?)</li>", chips[1])) if chips else ""
-            intro = s.split("<h2", 1)[0]
-            p.description = "\n\n".join(plain(t) for t in re.findall(r'<p class="t">(.*?)</p>', intro, re.S))
-            p.downloads = 'class="dls"' in s
-        return p
+    # ---------- projects.html ----------
+    def card(self, p: dict) -> str:
+        return (f'<a class="card" data-slug="{esc(p["repo"])}" data-cat="{esc(p["category"])}" data-type="{esc(p["type"])}" '
+                f'href="projects/{p["repo"]}.html"><span class="ib">{self.icon(p, 40)}</span>'
+                '<svg class="i go" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>'
+                f'<h3>{esc(p["name"])}</h3><p>{esc(p["tagline"])}</p></a>')
 
-    # ---------- saving ----------
-    def save(self, p: Project) -> None:
-        check_slug(p.slug)
-        if not (p.name.strip() and p.tagline.strip()):
-            raise ValueError("A title and a tagline are required.")
-        page = self.page(p.slug)
-        new_text = self.edit_page(page.read_text(encoding="utf-8"), p) if page.is_file() else self.new_page(p)
-        self.write(f"projects/{p.slug}.html", new_text)
-        self.save_card(p)
-        self.save_search(p.slug, p)
-        self.save_sitemaps(p.slug, keep=True)
-        self.bump()
+    def filters(self) -> str:
+        def chip(attr: str, value: str, label: str, on: bool = False) -> str:
+            return f'<button class="fchip{" on" if on else ""}" type="button" data-{attr}="{esc(value)}">{esc(label)}</button>'
 
-    def head(self, s: str, p: Project) -> str:
-        title = esc(f"{p.name} — {p.tagline}")
-        summary = esc(f"{p.name}: {p.tagline}. {plain(rich(p.description))}"[:160].replace("\n", " "))
-        url = f"{BASE}projects/{p.slug}.html"
-        s = re.sub(r"<title>.*?</title>", lambda _: f"<title>{title}</title>", s, 1, re.S)
+        categories = self.catalog["categories"]
+        out = ('<div class="filters" id="fcat" role="group" aria-label="Filter projects">'
+               + chip("cat", "", "Everything", True) + "".join(chip("cat", c["name"], c["name"]) for c in categories) + "</div>")
+        for c in categories:
+            if c["types"]:
+                out += (f'<div class="filters sub" data-for="{esc(c["name"])}" role="group" aria-label="Filter {esc(c["name"])}" hidden>'
+                        + chip("type", "", "All", True) + "".join(chip("type", t, t) for t in c["types"]) + "</div>")
+        return out
+
+    def projects_page(self) -> None:
+        s = self.read("projects.html")
+        start = s.find('<div class="filters" id="fcat"')
+        end = s.find('<p class="fcount')
+        if start < 0 or end < start:
+            raise ValueError("Could not find the filters in projects.html.")
+        s = s[:start] + self.filters() + s[end:]
+        cards = "".join(self.card(p) for p in self.catalog["projects"])
+        s, n = re.subn(r'(<div[^>]*id="grid"[^>]*>).*?(</div>\s*</main>)',
+                       lambda m: m[1] + "\n" + cards + "\n" + m[2], s, count=1, flags=re.S)
+        if not n:
+            raise ValueError("Could not find the project grid in projects.html.")
+        self.write("projects.html", s)
+
+    # ---------- project pages ----------
+    def gallery(self, p: dict) -> str:
+        shots = p["screenshots"]
+        if not shots:
+            return ""
+        many = len(shots) > 1
+        images = "".join(
+            f'<img src="{esc(self.image(p["repo"], path))}" alt="Screenshot{f" {i}" if many else ""} of {esc(p["name"])}" '
+            'loading="lazy" draggable="false">' for i, path in enumerate(shots, 1))
+        controls = ""
+        if many:
+            controls = ('<button class="gbtn prev" type="button" aria-label="Previous screenshot">&#8249;</button>'
+                        '<button class="gbtn next" type="button" aria-label="Next screenshot">&#8250;</button>'
+                        f'<p class="gcount" aria-live="polite">1 / {len(shots)}</p>')
+        focus = f' tabindex="0" aria-label="Screenshots of {esc(p["name"])}"' if many else ""
+        return (f'<figure class="shot gallery{" many" if many else ""}"><div class="slides"{focus}>{images}</div>'
+                f'{controls}</figure>\n')
+
+    def downloads(self, p: dict) -> str:
+        groups = ""
+        for platform in PLATFORMS:
+            links = ""
+            for d in p["downloads"]:
+                if d["platform"] != platform:
+                    continue
+                label = file_label(d["url"])
+                keep = ""
+                if d["keep_updated"] and "/releases/download/" in d["url"]:
+                    keep = f' data-keep="{esc(label)}"'
+                links += f'<a href="{esc(d["url"])}"{keep}><span>{esc(label)}</span></a>'
+            if links:
+                groups += f"<b>{platform}</b>{links}"
+        out = ""
+        if groups:
+            out += (f'<div class="dls"><details class="dldrop"><summary class="btn pri">{icon_svg("download")}Download'
+                    f' &#9662;</summary><div class="dlmenu">{groups}</div></details></div>\n')
+        if p["install_notes"]:
+            out += paragraphs(p["install_notes"]) + "\n"
+        return out
+
+    def head(self, s: str, p: dict) -> str:
+        title = esc(f"{p['name']} — {p['tagline']}")
+        text = f"{p['name']}: {p['tagline']}. {p['description']}".replace("**", "")
+        summary = esc(" ".join(text.split())[:160].strip())
+        url = f"{BASE}projects/{p['repo']}.html"
+        s = re.sub(r"<title>.*?</title>", lambda _: f"<title>{title}</title>", s, count=1, flags=re.S)
         for attr, value in (('name="description"', summary), ('property="og:title"', title),
                             ('property="og:description"', summary), ('property="og:url"', url)):
-            s = re.sub(rf'(<meta {attr} content=")[^"]*', lambda m: m[1] + value, s, 1)
-        return re.sub(r'(<link rel="canonical" href=")[^"]*', lambda m: m[1] + url, s, 1)
+            s = re.sub(rf'(<meta {attr} content=")[^"]*', lambda m: m[1] + value, s, count=1)
+        return re.sub(r'(<link rel="canonical" href=")[^"]*', lambda m: m[1] + url, s, count=1)
 
-    def title_block(self, p: Project) -> str:
-        chips = "".join(f"<li>{esc(c.strip())}</li>" for c in re.split(r",\s+", p.chips) if c.strip())
-        return (f'<div class="ph"><span class="ib big"><img class="ai" src="https://raw.githubusercontent.com/{OWNER}/{p.slug}'
-                f'/HEAD/.github/icon.png" alt="" width="56" height="56" onerror="this.remove()">{icon_svg(p.icon)}</span>'
-                f'<div><h1>{esc(p.name)}</h1><p class="lead">{esc(p.tagline)}</p></div></div>\n'
-                f'<ul class="chips">{chips}</ul>\n')
-
-    def edit_page(self, s: str, p: Project) -> str:
-        """Changes the title, chips and description; keeps the screenshot and download area."""
-        old = self.load(p.slug)
-        if (p.name, p.tagline, p.description.strip()) != (old.name, old.tagline, old.description.strip()):
-            s = self.head(s, p)
-        chips = re.search(r'<ul class="chips">.*?</ul>', s, re.S)
-        s = re.sub(r'<div class="ph">.*?<ul class="chips">.*?</ul>\n?', lambda _: self.title_block(p), s, 1, re.S)
-        if chips and p.chips == old.chips:  # a tag may itself contain a comma
-            s = re.sub(r'<ul class="chips">.*?</ul>', lambda _: chips[0], s, 1, re.S)
-        old = "\n\n".join(plain(t) for t in re.findall(r'<p class="t">(.*?)</p>', s.split("<h2", 1)[0], re.S))
-        if p.description.strip() != old.strip():
-            start = s.index("</figure>") + len("</figure>") if "</figure>" in s else s.index("</ul>") + 5
-            end = s.index("<h2", start)
-            s = s[:start] + "\n" + paragraphs(p.description) + "\n" + s[end:]
-        return s
-
-    def new_page(self, p: Project) -> str:
-        """Builds a page inside the header and footer of work.html, so it follows the site's design."""
+    def project_page(self, p: dict) -> str:
+        """Builds the page inside the header and footer of work.html, so it follows the site's design."""
         shell = self.read("work.html")
         top = shell[:shell.index("<main")]
         bottom = shell[shell.index("</main>") + 7:]
@@ -161,156 +185,45 @@ class Site:
             part = re.sub(r'(href|src)="(?!https?:|mailto:|#|\.\./)([^"]+)"', r'\1="../\2"', part)
             return part.replace('href="../projects.html"', 'href="../projects.html" aria-current=page')
 
-        repo = f"https://github.com/{OWNER}/{p.slug}"
-        arrow = icon_svg("arrow-up-right")
-        get = ""
-        if p.downloads:
-            get = (f'<div class="dls"><a class="btn pri dl" href="{repo}/releases/latest">{icon_svg("download")}Download{arrow}</a></div>'
-                   '<p class="t sub">Opens the latest release on GitHub.</p>\n')
-        main = (f'<main id="main" class="w">\n<a class="back" href="../projects.html">{icon_svg("arrow-left")}All projects</a>\n'
-                f'{self.title_block(p)}<figure class="shot"><img src="https://raw.githubusercontent.com/{OWNER}/{p.slug}/HEAD/.github/screenshot.png" '
-                f'alt="Screenshot of {esc(p.name)}" loading="lazy" onerror="this.closest(\'figure\').hidden=true"></figure>\n'
-                f'{paragraphs(p.description)}\n<h2>{icon_svg("download")}Get it</h2>\n{get}'
-                f'<a class="btn" href="{repo}">{icon_svg("github")}View on GitHub{arrow}</a>\n</main>')
+        chips = "".join(f"<li>{esc(t)}</li>" for t in p["tags"])
+        get = self.downloads(p)
+        main = (
+            f'<main id="main" class="w">\n<a class="back" href="../projects.html">{icon_svg("arrow-left")}All projects</a>\n'
+            f'<div class="ph"><span class="ib big">{self.icon(p, 56)}</span>'
+            f'<div><h1>{esc(p["name"])}</h1><p class="lead">{esc(p["tagline"])}</p></div></div>\n'
+            f'<ul class="chips">{chips}</ul>\n{self.gallery(p)}{paragraphs(p["description"])}\n'
+            f'<h2>{icon_svg("download")}Get it</h2>\n{get}'
+            f'<a class="btn" href="https://github.com/{OWNER}/{p["repo"]}">{icon_svg("github")}View on GitHub'
+            f'{icon_svg("arrow-up-right")}</a>\n</main>')
         return self.head(deeper(top), p) + main + deeper(bottom)
 
-    def save_card(self, p: Project) -> None:
-        topic = CATEGORIES.get(p.category, "")
-        found = next((m for m in self.cards() if m.group(1) == p.slug), None)
-        old = re.search(r'data-topics="([^"]*)"', found.group(0)) if found else None
-        topics = [t for t in (html.unescape(old[1]).split() if old else ["portfolio"]) if t not in CATEGORIES.values()]
-        topics = sorted(set(topics + [t for t in (topic, TYPES.get(p.kind)) if t]))
-        card = (f'<a class="card" data-slug="{p.slug}" data-cat="{esc(p.category)}" data-type="{esc(p.kind)}" '
-                f'data-topics="{esc(" ".join(topics))}" href="projects/{p.slug}.html"><span class="ib"><img class="ai" '
-                f'src="https://raw.githubusercontent.com/{OWNER}/{p.slug}/HEAD/.github/icon.png" alt="" width="40" height="40" '
-                f'onerror="this.remove()">{icon_svg(p.icon)}</span><svg class="i go" aria-hidden="true"><use href="#i-arrow-up-right"/></svg>'
-                f'<h3>{esc(p.name)}</h3><p>{esc(p.tagline)}</p></a>')
-        s = self.read("projects.html")
-        if found:
-            s = s[:found.start()] + card + s[found.end():]
-        elif self.cards():
-            end = self.cards()[-1].end()
-            s = s[:end] + card + s[end:]
-        else:
-            s, n = re.subn(r'(<div[^>]*id="grid"[^>]*>)', lambda m: m[1] + card, s, 1)
-            if not n:
-                raise ValueError("Could not find the project grid in projects.html.")
-        self.write("projects.html", s)
-
-    def save_search(self, slug: str, p: Project | None) -> None:
+    # ---------- search, sitemaps, shared parts ----------
+    def search_list(self) -> None:
         s = self.read("assets/data.js").strip()
         items = json.loads(s[s.index("["):s.rindex("]") + 1])
-        url = f"projects/{slug}.html"
-        entry = p and {"t": p.name, "u": url, "d": p.tagline, "g": "Projects", "i": p.icon,
-                       "p": f"https://raw.githubusercontent.com/{OWNER}/{slug}/HEAD/.github/icon.png", "c": p.category}
-        at = next((i for i, x in enumerate(items) if x["u"] == url), None)
-        if at is not None:
-            items[at:at + 1] = [entry] if entry else []
-        elif entry:
-            items.insert(sum(x["g"] == "Projects" for x in items), entry)
+        projects = [{"t": p["name"], "u": f"projects/{p['repo']}.html", "d": p["tagline"], "g": "Projects",
+                     "i": p["symbol"], "p": self.image(p["repo"], p["icon"]) if p["icon"] else "", "c": p["category"]}
+                    for p in self.catalog["projects"]]
+        items = projects + [x for x in items if x.get("g") != "Projects"]
         self.write("assets/data.js", "const SITE=" + json.dumps(items, ensure_ascii=False).replace("</", "<\\/") + ";")
 
-    def save_sitemaps(self, slug: str, keep: bool) -> None:
-        url = f"<url><loc>{BASE}projects/{slug}.html</loc></url>"
+    def sitemaps(self) -> None:
+        urls = "".join(f"<url><loc>{BASE}projects/{p['repo']}.html</loc></url>" for p in self.catalog["projects"])
         for name in SITEMAPS:
             if (self.root / name).is_file():
-                s = self.read(name).replace(url, "")
-                if keep:
-                    s = s.replace("</urlset>", url + "</urlset>")
-                self.write(name, s)
+                s = re.sub(rf"<url><loc>{re.escape(BASE)}projects/[^<]*</loc>.*?</url>", "", self.read(name), flags=re.S)
+                self.write(name, s.replace("</urlset>", urls + "</urlset>"))
 
-    def bump(self) -> None:
-        """Makes browsers fetch the new search list instead of a cached one."""
-        stamp = str(int(time.time()))
+    def every_page(self) -> None:
+        """Search filter buttons, and a new address for the search list so browsers do not use an old copy."""
+        chips = '<button class="fchip on" type="button" data-c="">Everything</button>' + "".join(
+            f'<button class="fchip" type="button" data-c="{esc(n)}">{esc(n)}</button>'
+            for n in [c["name"] for c in self.catalog["categories"]] + ["Pages"])
+        stamp = hashlib.sha1((self.root / "assets/data.js").read_bytes()).hexdigest()[:8]
         for f in [*self.root.glob("*.html"), *self.root.glob("projects/*.html")]:
             s = f.read_text(encoding="utf-8")
-            t = re.sub(r"(assets/data\.js)\?v=\w+", rf"\1?v={stamp}", s)
+            t = re.sub(r'(<div class="filters scope" id="fscope"[^>]*>).*?(</div>)', lambda m: m[1] + chips + m[2], s,
+                       count=1, flags=re.S)
+            t = re.sub(r"(assets/data\.js)(\?v=\w+)?", rf"\1?v={stamp}", t)
             if t != s:
                 f.write_text(t, encoding="utf-8")
-
-    def delete(self, slug: str) -> None:
-        page = self.page(slug)
-        found = next((m for m in self.cards() if m.group(1) == slug), None)
-        if found:
-            s = self.read("projects.html")
-            self.write("projects.html", s[:found.start()] + s[found.end():])
-        page.unlink(missing_ok=True)
-        self.save_search(slug, None)
-        self.save_sitemaps(slug, keep=False)
-        self.bump()
-
-    # ---------- git ----------
-    def git(self, *args: str, check: bool = True) -> str:
-        return run(["git", *args], self.root, check)
-
-    def dirty(self) -> bool:
-        return bool(self.git("status", "--porcelain").strip())
-
-    def unpushed(self) -> bool:
-        return self.git("rev-parse", "HEAD") != self.git("rev-parse", "origin/main")
-
-    def sync(self) -> str:
-        """Takes GitHub's version, but never over work that has not been published."""
-        if self.dirty() or self.unpushed():
-            return "Not synced: this folder has changes that are not published yet."
-        self.git("fetch", "origin", "main")
-        self.git("reset", "--hard", "origin/main")
-        return "Up to date with GitHub."
-
-    def publish(self, message: str, single_commit: bool = True) -> str:
-        if self.dirty():
-            self.git("add", "-A")
-            self.git("commit", "-m", message, *(["--amend"] if single_commit else []))
-        elif not self.unpushed():
-            return "Nothing to publish."
-        self.git("push", "--force-with-lease", "origin", "HEAD:main")
-        return "Published. The site updates in a few minutes."
-
-
-def run(args: list[str], cwd: Path | None = None, check: bool = True, stdin: str | None = None) -> str:
-    import os
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    try:
-        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=180, env=env, input=stdin)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise RuntimeError(f"Could not run {args[0]}: {e}") from e
-    if check and r.returncode:
-        raise RuntimeError((r.stderr or r.stdout).strip() or f"{args[0]} failed")
-    return r.stdout
-
-
-def repo_info(slug: str) -> dict:
-    check_slug(slug)
-    path = f"repos/{OWNER}/{slug}"
-    try:
-        return json.loads(run(["gh", "api", path]))
-    except RuntimeError:
-        try:
-            with urllib.request.urlopen(f"https://api.github.com/{path}", timeout=20) as r:
-                return json.load(r)
-        except OSError as e:
-            raise RuntimeError(f"GitHub could not find {slug}: {e}") from e
-
-
-def change_topics(slug: str, add: list[str] = (), remove: list[str] = ()) -> None:
-    check_slug(slug)
-    args = ["gh", "repo", "edit", f"{OWNER}/{slug}"]
-    for flag, topics in (("--add-topic", add), ("--remove-topic", remove)):
-        if topics:
-            args += [flag, ",".join(topics)]
-    run(args)
-
-
-def upload_image(slug: str, kind: str, png: bytes) -> None:
-    """Commits .github/icon.png or .github/screenshot.png to a project repository."""
-    check_slug(slug)
-    if kind not in ("icon", "screenshot"):
-        raise ValueError(f"Unknown image: {kind}")
-    path = f"repos/{OWNER}/{slug}/contents/.github/{kind}.png"
-    body = {"message": f"Update {kind}", "content": base64.b64encode(png).decode()}
-    try:  # replacing a file needs the id of the old one
-        body["sha"] = json.loads(run(["gh", "api", path]))["sha"]
-    except RuntimeError as e:
-        if "404" not in str(e):
-            raise
-    run(["gh", "api", "-X", "PUT", path, "--input", "-"], stdin=json.dumps(body))
