@@ -24,7 +24,7 @@ cd pagesmith
 ./install.sh
 ```
 
-Open **Pagesmith** from your app menu, or run `pagesmith`. The first launch downloads the website.
+Open **Pagesmith** from the desktop shortcut or your app menu, or run `pagesmith`. The first launch downloads the website.
 
 ## The idea
 

@@ -20,4 +20,15 @@ Exec=$HOME/.local/bin/pagesmith
 Icon=$dest/pagesmith/icon.png
 Categories=Development;
 DESKTOP
-echo "Installed. Open Pagesmith from your app menu. To remove it: pagesmith uninstall"
+# A shortcut on the desktop too
+desktop=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
+if [ -d "$desktop" ] && [ "${desktop%/}" != "${HOME%/}" ]; then
+    cp "$HOME/.local/share/applications/pagesmith.desktop" "$desktop/pagesmith.desktop"
+    chmod +x "$desktop/pagesmith.desktop"
+    # GNOME only starts desktop files that are marked as trusted
+    gio set "$desktop/pagesmith.desktop" metadata::trusted true 2>/dev/null || true
+    echo "Added a Pagesmith shortcut to your desktop."
+else
+    echo "No desktop folder found, so no desktop shortcut was added."
+fi
+echo "Installed. Open Pagesmith from your desktop or app menu. To remove it: pagesmith uninstall"
