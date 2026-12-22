@@ -1,0 +1,21 @@
+{
+  "name": "Pagesmith",
+  "tagline": "Manage my website's projects without writing HTML",
+  "description": "I built Pagesmith to run the Projects section of this website. I add one of my GitHub repositories, edit its details, screenshots and download links, and publish.\n\nIt writes the pages, uploads the images and keeps GitHub and my computer in step, asking before it overwrites anything.",
+  "tags": [
+    "Python",
+    "PyQt5",
+    "GitHub API"
+  ],
+  "category": "Apps",
+  "type": "Automation",
+  "symbol": "layout",
+  "install_notes": "Built for my own website. The source is on GitHub.",
+  "downloads": [],
+  "icon": ".github/icon.png",
+  "screenshots": [
+    ".github/app/projects.png",
+    ".github/app/images-and-downloads.png",
+    ".github/app/categories.png"
+  ]
+}
