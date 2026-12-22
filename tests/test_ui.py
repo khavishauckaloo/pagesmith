@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtCore = pytest.importorskip("PyQt5.QtCore")
 from PyQt5.QtWidgets import QApplication  # noqa: E402
 
-from pagesmith.__main__ import choose_platform  # noqa: E402
+from pagesmith.__main__ import choose_platform, match_desktop_scale  # noqa: E402
 from pagesmith.store import Store  # noqa: E402
 from pagesmith.ui import MainWindow, split_tags  # noqa: E402
 
@@ -56,3 +56,18 @@ def test_uses_xwayland_only_on_wayland_with_a_display():
         before = dict(env)
         choose_platform(env)
         assert env == before
+
+
+def test_matches_the_desktop_scale_through_xwayland():
+    def scale(env, dpi="192"):
+        match_desktop_scale(env, lambda: f"Xcursor.size:\t48\nXft.dpi:\t{dpi}\n")
+        return env.get("QT_SCALE_FACTOR")
+
+    xwayland = {"XDG_SESSION_TYPE": "wayland", "QT_QPA_PLATFORM": "xcb;wayland"}
+    assert scale(dict(xwayland)) == "2"
+    assert scale(dict(xwayland), "120") == "1.25"
+    assert scale(dict(xwayland), "96") is None
+    assert scale({"XDG_SESSION_TYPE": "x11"}) == "2"
+    assert scale({"XDG_SESSION_TYPE": "wayland"}) is None  # Wayland scales by itself
+    assert scale({"QT_QPA_PLATFORM": "wayland"}) is None
+    assert scale({**xwayland, "QT_SCALE_FACTOR": "1"}) == "1"
