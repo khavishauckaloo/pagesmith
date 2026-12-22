@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pagesmith"
+version = "2.0.0"
+description = "Manage the projects on khavishauckaloo.github.io"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Khavish Auckaloo" }]
+keywords = ["github-pages", "static-site", "pyqt5", "desktop"]
+dependencies = ["PyQt5>=5.15"]
+
+[project.urls]
+Homepage = "https://khavishauckaloo.github.io"
+Source = "https://github.com/khavishauckaloo/pagesmith"
+
+[project.scripts]
+pagesmith = "pagesmith.__main__:main"
+
+[tool.setuptools]
+packages = ["pagesmith"]
+
+[tool.setuptools.package-data]
+pagesmith = ["icon.png"]
