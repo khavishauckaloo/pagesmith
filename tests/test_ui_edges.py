@@ -321,3 +321,18 @@ def test_uninstall_button(ui, monkeypatch, pending):
 def test_clearing_the_selection_keeps_the_form(ui):
     ui.list.setCurrentItem(None)
     assert ui.current == "tool"
+
+
+def test_choosing_a_category_offers_its_types(ui):
+    ui.store.add_category("Games")
+    ui.store.add_type("Games", "Puzzle")
+    ui.show_project(ui.store.project("tool"))
+    ui.category.setCurrentText("Games")
+    assert [ui.kind.itemText(i) for i in range(ui.kind.count())] == ["", "Puzzle"]
+
+
+def test_moving_a_screenshot_right(ui):
+    ui.show_project(dict(ui.store.project("tool"), screenshots=[".github/app/a.png", ".github/app/b.png"]))
+    ui.shots.setCurrentRow(0)
+    press(ui, "Move right")
+    assert ui.shot_paths == [".github/app/b.png", ".github/app/a.png"] and ui.shots.currentRow() == 1

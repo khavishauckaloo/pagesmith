@@ -2,6 +2,8 @@
 
 # Pagesmith
 
+[![Tests](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml/badge.svg)](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml)
+
 A desktop app that manages the Projects section of
 [khavishauckaloo.github.io](https://khavishauckaloo.github.io)
 ([website source](https://github.com/khavishauckaloo/khavishauckaloo.github.io)). No HTML to write.
@@ -140,6 +142,7 @@ python3 -m coverage run -m pytest && python3 -m coverage report
 
 The tests never touch your real website, repositories or home folder: GitHub is replaced by a stand-in, the
 website by a throwaway git repository, and the window is driven off screen.
+GitHub Actions runs them on every push, and fails if a line or branch is left untested.
 
 | Module | Job |
 | --- | --- |
