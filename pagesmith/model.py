@@ -27,7 +27,8 @@ def parse_repo(text: str) -> str:
     text = (text or "").strip()
     if not text:
         raise ValueError("Paste the link or the name of one of your repositories.")
-    if "://" in text or text.startswith("github.com/"):
+    link = True
+    if "://" in text or text.lower().startswith(("github.com/", "www.github.com/")):
         url = urlparse(text if "://" in text else "https://" + text)
         if url.netloc.lower() not in ("github.com", "www.github.com"):
             raise ValueError("That is not a GitHub link.")
@@ -35,8 +36,8 @@ def parse_repo(text: str) -> str:
     elif text.startswith("git@github.com:"):
         parts = text.split(":", 1)[1].split("/")
     else:
-        parts = text.strip("/").split("/")
-    if len(parts) == 1:
+        link, parts = False, text.strip("/").split("/")
+    if len(parts) == 1 and not link:  # a bare name is one of yours
         parts = [OWNER, parts[0]]
     if len(parts) < 2:
         raise ValueError("That link does not point to a repository.")

@@ -23,7 +23,18 @@ PICTURES = "Pictures (*.png *.jpg *.jpeg *.webp *.gif)"
 
 def split_tags(text: str) -> list[str]:
     """Tags are separated by semicolons or commas. A comma inside a number, as in 2,418, stays."""
-    return [t.strip() for t in re.split(r";|,(?!\d{3}\b)", text) if t.strip()]
+    return [t.strip() for t in re.split(r";|,(?!(?<=\d,)\d{3}\b)", text) if t.strip()]
+
+
+class Dropdown(QComboBox):
+    """A dropdown the mouse wheel cannot change: scrolling over it moves the page instead."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFocusPolicy(Qt.StrongFocus)  # the wheel does not give it the keyboard either
+
+    def wheelEvent(self, event) -> None:
+        event.ignore()  # passed on to whatever is underneath
 
 
 class MainWindow(QMainWindow):
@@ -110,7 +121,7 @@ class MainWindow(QMainWindow):
         form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.name, self.tagline = QLineEdit(), QLineEdit()
         self.tags = QLineEdit(placeholderText="Python, GTK4, SQLite")
-        self.category, self.kind, self.symbol = QComboBox(), QComboBox(), QComboBox()
+        self.category, self.kind, self.symbol = Dropdown(), Dropdown(), Dropdown()
         self.category.currentTextChanged.connect(lambda _: self.load_types(self.kind.currentText()))
         self.symbol.addItems(SYMBOLS)
         for label, widget in (("Title", self.name), ("Tagline", self.tagline), ("Tags", self.tags),
@@ -258,6 +269,8 @@ class MainWindow(QMainWindow):
         if self.busy:  # closing halfway through could leave a publish unfinished
             self.say("Still working with GitHub. Close the window when this has finished.", "info")
             event.ignore()
+        elif self.unsaved() and not self.ask("Close without saving your edits?"):
+            event.ignore()
         else:
             event.accept()
 
@@ -368,11 +381,17 @@ class MainWindow(QMainWindow):
             return
         slug = item.data(Qt.UserRole)
         if slug != self.current and self.unsaved() and not self.ask("Discard the edits you have not saved?"):
-            self.list.blockSignals(True)
-            self.list.setCurrentItem(previous)
-            self.list.blockSignals(False)
+            # after the click has finished, or Qt leaves the other project highlighted
+            QTimer.singleShot(0, self.highlight_current)
             return
         self.guard(lambda: self.open(slug))
+
+    def highlight_current(self) -> None:
+        self.list.blockSignals(True)
+        for item in self.items():
+            if item.data(Qt.UserRole) == self.current:
+                self.list.setCurrentItem(item)
+        self.list.blockSignals(False)
 
     def open(self, slug: str) -> str:
         self.show_project(self.store.project(slug))
@@ -547,7 +566,7 @@ class MainWindow(QMainWindow):
     def add_row(self, d: dict) -> None:
         row = self.links.rowCount()
         self.links.insertRow(row)
-        platform = QComboBox()
+        platform = Dropdown()
         platform.addItems(PLATFORMS)
         platform.setCurrentText(d["platform"])
         keep = QCheckBox()
@@ -563,11 +582,7 @@ class MainWindow(QMainWindow):
         return "Choose the platform, paste the link, then press Save."
 
     def remove_link(self) -> str:
-        row = self.links.currentRow()
-        widget = QApplication.focusWidget()
-        for r in range(self.links.rowCount()):  # a click inside a cell selects no row by itself
-            if widget in (self.links.cellWidget(r, c) for c in range(3)):
-                row = r
+        row = self.links.currentRow()  # clicking anywhere in a row makes it the current one
         if row < 0 and self.links.rowCount() == 1:
             row = 0
         if row < 0:
@@ -593,6 +608,8 @@ class MainWindow(QMainWindow):
                         [p for p in self.deletes if p not in wanted])
         self.uploads, self.deletes = {}, []
         self.refresh(slug)
+        if not self.store.pending():
+            return f"{data['name']} matches the website, so there is nothing to publish."
         return f"Saved {data['name']}. Preview it, then Publish."
 
     # ---------- project actions ----------
@@ -610,11 +627,14 @@ class MainWindow(QMainWindow):
     def remove(self) -> str:
         self.need_site()
         slugs = self.chosen()
+        if self.current not in slugs:
+            self.need_saved()  # the list is reloaded afterwards, which would drop your edits
         if not self.ask(f"Take {len(slugs)} project(s) off the website?\n\n" + "\n".join(slugs)
                         + "\n\nTheir repositories and files are not touched."):
             return "Nothing removed."
         self.store.remove(slugs)
-        self.current = None
+        if self.current in slugs:
+            self.current = None
         self.refresh()
         return f"Removed {len(slugs)}. Publish to update the website."
 

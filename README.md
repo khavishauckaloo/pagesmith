@@ -127,8 +127,19 @@ Press **Uninstall** in the app, or run `pagesmith uninstall`. Unpublished change
 ## Development
 
 ```sh
+sudo apt install python3-pytest
 python3 -m pytest
 ```
+
+To check that the tests still run every line and every side of every `if`:
+
+```sh
+sudo apt install python3-coverage
+python3 -m coverage run -m pytest && python3 -m coverage report
+```
+
+The tests never touch your real website, repositories or home folder: GitHub is replaced by a stand-in, the
+website by a throwaway git repository, and the window is driven off screen.
 
 | Module | Job |
 | --- | --- |

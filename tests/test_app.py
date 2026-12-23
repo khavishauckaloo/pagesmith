@@ -1,104 +1,13 @@
 """The workflow against a real local git repository and a stand-in for the GitHub API."""
-import hashlib
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
+from fakes import log, remote_file
 from pagesmith import model
-from pagesmith.github import GitHub, NotFound
+from pagesmith.github import GitHub
 from pagesmith.store import Store
-
-SHELL = ('<html data-root=""><head><title>x</title><meta name="description" content=""><link rel="canonical" href="">'
-         '<meta property="og:title" content=""><meta property="og:description" content=""><meta property="og:url" content="">'
-         '</head><body><a href="index.html">h</a><a href="projects.html">p</a><main id="main">{}</main>'
-         '<div class="filters scope" id="fscope"></div><script src="assets/data.js?v=1"></script></body></html>')
-
-
-def git(*args, cwd):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
-
-
-class FakeGitHub(GitHub):
-    """Only the network calls are replaced; put() and delete() keep their real rules."""
-
-    def __init__(self, site_url):
-        self.site_url = site_url
-        self.repos = {}
-        self.assets = {}
-
-    def add_repo(self, name, files=None, **info):
-        self.repos[name] = {"info": {"name": name, "owner": {"login": model.OWNER}, "description": f"{name} does things.",
-                                     "language": "Python", "fork": False, "private": False, **info},
-                            "files": dict(files or {})}
-
-    def repo(self, slug):
-        if slug not in self.repos:
-            raise NotFound("HTTP 404")
-        return self.repos[slug]["info"]
-
-    def _sha(self, content):
-        return hashlib.sha1(content).hexdigest()
-
-    def sha(self, slug, path):
-        found = self.get(slug, path)
-        return found[1] if found else None
-
-    def get(self, slug, path):
-        content = self.repos.get(slug, {}).get("files", {}).get(path)
-        return None if content is None else (content, self._sha(content))
-
-    def files(self, slug, folder):
-        return sorted(p for p in self.repos[slug]["files"] if p.startswith(folder + "/"))
-
-    def api(self, path, method="GET", body=None):
-        import base64
-        parts = path.split("/", 4)
-        slug, file = parts[2], parts[4]
-        if method == "PUT":
-            content = base64.b64decode(body["content"])
-            self.repos[slug]["files"][file] = content
-            return {"content": {"sha": self._sha(content)}}
-        del self.repos[slug]["files"][file]
-        return {}
-
-    def release_assets(self, slug):
-        return self.assets.get(slug, [])
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    monkeypatch.setenv("GIT_AUTHOR_NAME", "t"), monkeypatch.setenv("GIT_AUTHOR_EMAIL", "t@t")
-    monkeypatch.setenv("GIT_COMMITTER_NAME", "t"), monkeypatch.setenv("GIT_COMMITTER_EMAIL", "t@t")
-    seed = tmp_path / "seed"
-    (seed / "assets").mkdir(parents=True)
-    (seed / "projects").mkdir()
-    (seed / "projects.html").write_text(SHELL.format(
-        '<div class="filters" id="fcat"></div><p class="fcount"></p>\n<div class="grid" id="grid">\n</div>\n'))
-    (seed / "work.html").write_text(SHELL.format("work"))
-    (seed / "assets/data.js").write_text('const SITE=[{"t":"About","u":"index.html","g":"Pages","d":"","c":"Pages"}];')
-    (seed / "sitemap.xml").write_text("<urlset></urlset>")
-    (seed / "catalog.json").write_text(json.dumps({"categories": [{"name": "Apps", "types": ["Media"]}], "projects": []}))
-    bare = tmp_path / "remote.git"
-    git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
-    git("init", "-q", "-b", "main", cwd=seed)
-    git("add", "-A", cwd=seed), git("commit", "-qm", "start", cwd=seed)
-    git("push", "-q", str(bare), "main", cwd=seed)
-    github = FakeGitHub(str(bare))
-    github.add_repo("tool", {".github/icon.png": b"icon", ".github/screenshot.png": b"shot",
-                             "README.md": b"![s](.github/screenshot.png)"})
-    store = Store(tmp_path / "data", tmp_path / "clone", github)
-    store.sync()
-    return store, github, bare, tmp_path
-
-
-def remote_file(bare, name):
-    return subprocess.run(["git", "show", f"main:{name}"], cwd=bare, capture_output=True, text=True, check=True).stdout
-
-
-def log(bare):
-    return subprocess.run(["git", "log", "--format=%s", "main"], cwd=bare, capture_output=True, text=True).stdout.split("\n")[:-1]
 
 
 def add_and_publish(store):

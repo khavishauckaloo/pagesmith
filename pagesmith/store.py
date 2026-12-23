@@ -133,6 +133,7 @@ class Store:
         """Keeps a project's form, new pictures and removed pictures until Publish."""
         slug = data["repo"]
         validate(data, self.categories())
+        new_entry = slug not in self.state["changes"]
         change = self._change(slug)
         change["data"] = deepcopy(data)
         for path in deletes or []:
@@ -148,6 +149,8 @@ class Store:
             change["uploads"][path] = str(target)
             if path in change["deletes"]:
                 change["deletes"].remove(path)
+        if new_entry and not change["uploads"] and not change["deletes"] and data == self.state["base"][slug]:
+            del self.state["changes"][slug], self.state["base"][slug]  # saved without changing anything
         self.save_state()
 
     def add(self, link: str) -> str:
@@ -236,8 +239,8 @@ class Store:
 
     def fill_downloads(self, slug: str) -> list[dict]:
         """One entry for each installer in the latest release, sorted into platforms."""
-        rules = (("Windows", r"\.(exe|msi|msix)$|(windows|win32|win64|[-_.]win[-_.]).*\.(zip|7z)$"),
-                 ("macOS", r"\.(dmg|pkg)$|(macos|darwin|osx|[-_.]mac[-_.]).*\.(zip|tar\.gz|tgz)$"),
+        rules = (("Windows", r"\.(exe|msi|msix)$|(windows|win32|win64|[-_.]win(?=[-_.])).*\.(zip|7z)$"),
+                 ("macOS", r"\.(dmg|pkg)$|(macos|darwin|osx|[-_.]mac(?=[-_.])).*\.(zip|tar\.gz|tgz)$"),
                  ("Linux", r"\.(appimage|deb|rpm|flatpak|snap)$|linux.*\.(zip|tar\.gz|tar\.xz|tgz)$"))
         assets = self.github.release_assets(slug)
         if not assets:
@@ -255,6 +258,8 @@ class Store:
         self.state["categories"] = categories
         for data in projects:
             self._change(data["repo"])["data"] = data
+        if categories == self.remote()["categories"]:  # back to what the website has
+            self.state.update(categories=None, categories_base=None)
         self.save_state()
 
     def _ensure_category(self, data: dict) -> None:
@@ -408,7 +413,7 @@ class Store:
                 if change:
                     base, now = self.state["base"].get(slug), live.get(slug)
                     repo_moved = stored and sha != self.state["seen"].get(slug) and theirs != p
-                    site_moved = now is not None and now != base and now != p
+                    site_moved = now != base and now != p  # changed or removed from elsewhere
                     if repo_moved or site_moved:
                         conflicts.append({"kind": "project", "slug": slug, "sha": sha,
                                           "theirs": theirs if repo_moved else now})
@@ -427,6 +432,8 @@ class Store:
                 self.state["missing"][slug] = "The repository was deleted or renamed."
             except (GitHubError, ValueError) as e:
                 errors.append(f"{slug}: {e}")
+        listed = {p["repo"] for p in self.projects()}
+        self.state["missing"] = {s: r for s, r in self.state["missing"].items() if s in listed}
         self.state["unresolved"] = [c.get("slug", "categories") for c in conflicts]
         self.save_state()
         message = "Synced with GitHub." + note
@@ -450,9 +457,10 @@ class Store:
             self.state["base"][slug] = live
             if not keep_mine:
                 self.state["changes"].pop(slug, None)
-                theirs = conflict["theirs"]
-                self._ensure_category(theirs)
-                if theirs != live:
+                theirs = conflict["theirs"]  # None when it was removed from the website
+                if theirs:
+                    self._ensure_category(theirs)
+                if theirs and theirs != live:
                     self._change(slug)["data"] = theirs
         self.save_state()
 
@@ -463,7 +471,7 @@ class Store:
         live = {p["repo"]: p for p in remote["projects"]}
         for slug, change in self.state["changes"].items():
             base, now = self.state["base"].get(slug), live.get(slug)
-            if now is not None and now != base and now != change["data"]:
+            if now != base and now != change["data"]:
                 raise ValueError(f"{slug} changed on the website. Press Sync first.")
         mine = self.state["categories"]
         if mine is not None and remote["categories"] not in (mine, self.state["categories_base"]):
