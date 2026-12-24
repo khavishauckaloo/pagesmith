@@ -4,16 +4,20 @@ import sys
 import pytest
 
 from pagesmith import __main__ as main_module
-from pagesmith import uninstall
+from pagesmith import cli, uninstall
 
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(uninstall.Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(uninstall, "desktop_dir", lambda: tmp_path / "Desktop")
+    monkeypatch.setattr(cli, "CLONE", tmp_path / "pagesmith-site")
     for path in uninstall.installed():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x")
+        if path == uninstall.data_dir():
+            path.mkdir()
+        else:
+            path.write_text("x")
     (tmp_path / "pagesmith-site").mkdir()
     return tmp_path
 
@@ -34,11 +38,15 @@ def test_uninstall_asks_first(home, monkeypatch):
     assert all(p.exists() for p in uninstall.installed())
 
 
-@pytest.mark.parametrize("arg, code", [("--help", 0), ("nonsense", 2)])
-def test_usage(monkeypatch, capsys, arg, code):
+def test_usage(monkeypatch, capsys):
+    run(monkeypatch, "--help")
+    assert "Usage" in capsys.readouterr().out
     with pytest.raises(SystemExit) as stop:
-        run(monkeypatch, arg)
-    assert stop.value.code == code and "Usage" in capsys.readouterr().out
+        run(monkeypatch, "nonsense")
+    assert stop.value.code == 2 and "invalid choice" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as stop:
+        run(monkeypatch, "--no-color")  # options, but no command
+    assert stop.value.code == 2
 
 
 @pytest.mark.parametrize("answer, expected", [("/home/x/Bureau\n", "/home/x/Bureau"), ("", None), (OSError(), None)])
@@ -55,7 +63,6 @@ def test_finding_the_desktop_folder(tmp_path, monkeypatch, answer, expected):
 
 def test_folders_are_removed_with_their_contents(home, monkeypatch):
     folder = uninstall.data_dir()
-    folder.unlink()
     (folder / "cache").mkdir(parents=True)
     run(monkeypatch, "uninstall", "--yes")
     assert not folder.exists()

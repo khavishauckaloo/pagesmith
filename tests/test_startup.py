@@ -12,6 +12,7 @@ QtWidgets = pytest.importorskip("PyQt5.QtWidgets")
 
 from pagesmith import __main__ as main_module  # noqa: E402
 from pagesmith import ui  # noqa: E402
+from pagesmith.lock import lock  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -67,7 +68,7 @@ def test_dark_title_bar(monkeypatch, found, calls):
 class Started:
     """main() with Qt's application and Pagesmith's window replaced, so nothing opens."""
 
-    def __init__(self, monkeypatch, platform, problem=None):
+    def __init__(self, monkeypatch, folder, platform, problem=None):
         self.log = log = []
 
         class App:
@@ -100,6 +101,7 @@ class Started:
         monkeypatch.setattr(main_module, "choose_platform", lambda env: log.append("platform"))
         monkeypatch.setattr(main_module, "match_desktop_scale", lambda env: log.append("scale"))
         monkeypatch.setattr(main_module, "dark_title_bar", lambda window: log.append("dark"))
+        monkeypatch.setattr(main_module, "data_dir", lambda: folder)
         monkeypatch.setattr(sys, "argv", ["pagesmith"])
         with pytest.raises(SystemExit) as stop:
             main_module.main()
@@ -107,23 +109,29 @@ class Started:
 
 
 @pytest.mark.parametrize("platform, dark", [("xcb", True), ("wayland", False)])
-def test_start(monkeypatch, platform, dark):
-    started = Started(monkeypatch, platform)
+def test_start(monkeypatch, tmp_path, platform, dark):
+    started = Started(monkeypatch, tmp_path, platform)
     assert started.code == 0 and started.log[:2] == ["platform", "scale"]  # both before Qt starts
     assert ("dark" in started.log) is dark and started.log[-2:] == ["shown", "exec"]
 
 
-def test_a_damaged_state_file_is_shown_not_crashed_on(monkeypatch):
-    started = Started(monkeypatch, "xcb", ValueError("state is damaged"))
+def test_a_damaged_state_file_is_shown_not_crashed_on(monkeypatch, tmp_path):
+    started = Started(monkeypatch, tmp_path, "xcb", ValueError("state is damaged"))
     assert started.code == 1 and "state is damaged" in started.log and "exec" not in started.log
+
+
+def test_the_window_does_not_open_twice(monkeypatch, tmp_path):
+    held = lock(tmp_path)
+    started = Started(monkeypatch, tmp_path, "xcb")
+    held.close()
+    assert started.code == 1 and any("already running" in line for line in started.log) and "exec" not in started.log
 
 
 def test_run_as_a_module(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["pagesmith", "--help"])
     monkeypatch.delitem(sys.modules, "pagesmith.__main__")
-    with pytest.raises(SystemExit) as stop:
-        runpy.run_module("pagesmith", run_name="__main__")
-    assert stop.value.code == 0 and "Usage" in capsys.readouterr().out
+    runpy.run_module("pagesmith", run_name="__main__")
+    assert "Usage" in capsys.readouterr().out
 
 
 def test_the_real_app_opens(tmp_path):

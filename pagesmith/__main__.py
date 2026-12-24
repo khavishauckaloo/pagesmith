@@ -6,7 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .uninstall import uninstall
+from . import cli
+from .lock import InUse, lock
+from .uninstall import data_dir
 
 
 def choose_platform(env) -> None:
@@ -58,16 +60,11 @@ def dark_title_bar(window) -> None:
 
 def main() -> None:
     args = sys.argv[1:]
-    if args[:1] == ["uninstall"]:
-        if "--yes" not in args and input("Uninstall Pagesmith? Unpublished changes are lost. [y/N] ").strip().lower() != "y":
-            print("Nothing removed.")
-            return
-        uninstall()
-        print("Pagesmith is uninstalled. Your website folder and repositories were not touched.")
+    if args:  # a command: no window, and no display needed
+        code = cli.run(args)
+        if code:
+            sys.exit(code)
         return
-    if args:
-        print("Usage: pagesmith            open the app\n       pagesmith uninstall  remove it")
-        sys.exit(0 if args[0] in ("-h", "--help") else 2)
 
     choose_platform(os.environ)
     match_desktop_scale(os.environ)  # before Qt starts
@@ -88,14 +85,17 @@ def main() -> None:
     app.setStyleSheet(QSS)
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.png"))))
     try:
+        held = lock(data_dir())  # held until the program ends
         window = MainWindow()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, InUse) as e:
         QMessageBox.critical(None, "Pagesmith", str(e))
         sys.exit(1)
     if app.platformName() == "xcb":
         dark_title_bar(window)
     window.showMaximized()  # always fits, whatever the screen size and scaling
-    sys.exit(app.exec_())
+    code = app.exec_()
+    held.close()
+    sys.exit(code)
 
 
 if __name__ == "__main__":

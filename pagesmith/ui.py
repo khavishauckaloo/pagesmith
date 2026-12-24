@@ -1,7 +1,6 @@
 """The window: a Projects tab and a Categories & types tab."""
 from __future__ import annotations
 
-import re
 import threading
 from pathlib import Path
 
@@ -13,17 +12,12 @@ from PyQt5.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboB
                              QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from . import images
-from .model import ICON_PATH, OLD_SHOT, PLATFORMS, SHOT_DIR, SYMBOLS, own_image
+from .model import ICON_PATH, OLD_SHOT, PLATFORMS, SHOT_DIR, SYMBOLS, own_image, split_tags
 from .store import Store
 from .uninstall import data_dir, uninstall
 
 CLONE = Path.home() / "pagesmith-site"
 PICTURES = "Pictures (*.png *.jpg *.jpeg *.webp *.gif)"
-
-
-def split_tags(text: str) -> list[str]:
-    """Tags are separated by semicolons or commas. A comma inside a number, as in 2,418, stays."""
-    return [t.strip() for t in re.split(r";|,(?!(?<=\d,)\d{3}\b)", text) if t.strip()]
 
 
 class Dropdown(QComboBox):

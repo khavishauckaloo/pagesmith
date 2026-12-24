@@ -21,7 +21,19 @@ EMPTY = {"changes": {}, "base": {}, "removed": [], "categories": None, "categori
          "seen": {}, "missing": {}, "unresolved": []}
 
 
+class Quiet:
+    """Progress nobody is watching: the window shows its own "Working…" instead."""
+
+    def step(self, doing: str, done: str) -> None:
+        pass
+
+    def fail(self) -> None:
+        pass
+
+
 class Store:
+    progress = Quiet()  # the command line replaces it to show each step
+
     def __init__(self, data_dir: Path, clone: Path, github: GitHub | None = None):
         self.dir = Path(data_dir)
         self.clone = Path(clone)
@@ -156,6 +168,7 @@ class Store:
     def add(self, link: str) -> str:
         """Reads a repository for the first time and keeps what it holds."""
         slug = parse_repo(link)
+        self.progress.step(f"Finding {OWNER}/{slug}", f"Found {OWNER}/{slug}")
         if any(p["repo"].lower() == slug.lower() for p in self.projects()):
             raise ValueError(f"{slug} is already on the website. Select it in the list.")
         try:
@@ -175,11 +188,13 @@ class Store:
         data.update(name=slug.replace("_", " ").replace("-", " ").title(), tagline=about.rstrip("."), description=about,
                     tags=[info["language"]] if info.get("language") else [],
                     category=categories[0]["name"] if categories else "")
+        self.progress.step(f"Reading {STORE}", f"Read {STORE}")
         stored = self.github.get(slug, STORE)
         sha = None
         if stored:
             sha = stored[1]
             data = normalize(self._parse(slug, stored[0]), data)
+        self.progress.step("Looking for the icon and screenshots", "Looked for the icon and screenshots")
         if not data["icon"] and self.github.sha(slug, ICON_PATH):
             data["icon"] = ICON_PATH
         if not data["screenshots"]:
@@ -219,17 +234,21 @@ class Store:
 
     def move_old_screenshot(self, slug: str) -> None:
         """Moves .github/screenshot.png into .github/app/ and repoints the README."""
+        self.progress.step(f"Reading {OLD_SHOT}", f"Read {OLD_SHOT}")
         old = self.github.get(slug, OLD_SHOT)
         if not old:
             raise ValueError(f"{slug} has no {OLD_SHOT} to move.")
         target, i = f"{SHOT_DIR}/screenshot.png", 2
         while (there := self.github.get(slug, target)) and there[0] != old[0]:
             target, i = f"{SHOT_DIR}/screenshot-{i}.png", i + 1
+        self.progress.step(f"Copying it to {target}", f"Copied to {target}")
         self.github.put(slug, target, old[0], "Move screenshot into .github/app")
         readme = self.github.get(slug, "README.md")
         if readme and OLD_SHOT.encode() in readme[0]:
+            self.progress.step("Updating the README", "README points at the new place")
             self.github.put(slug, "README.md", readme[0].replace(OLD_SHOT.encode(), target.encode()),
                             "Point README at the moved screenshot")
+        self.progress.step("Removing the old file", "Old file removed")
         self.github.delete(slug, OLD_SHOT, "Move screenshot into .github/app")
         data = self.project(slug)
         shots = [target if s == OLD_SHOT else s for s in data["screenshots"]]
@@ -384,6 +403,7 @@ class Store:
 
         Returns {"message", "conflicts": [...], "missing": {...}, "errors": [...]}.
         """
+        self.progress.step("Getting the website from GitHub", "Website is up to date")
         note = self.pull()
         live = {p["repo"]: p for p in self.remote()["projects"]}
         shutil.rmtree(self.dir / "cache", ignore_errors=True)
@@ -400,10 +420,12 @@ class Store:
 
         for p in self.projects():
             slug = p["repo"]
+            self.progress.step(f"Checking {slug}", f"Checked {slug}")
             try:
                 info = self.github.repo(slug)
                 if info.get("private"):
                     self.state["missing"][slug] = "The repository is private now."
+                    self.progress.fail()
                     continue
                 self.state["missing"].pop(slug, None)
                 stored = self.github.get(slug, STORE)
@@ -430,8 +452,10 @@ class Store:
                         updated.append(p["name"])
             except NotFound:
                 self.state["missing"][slug] = "The repository was deleted or renamed."
+                self.progress.fail()
             except (GitHubError, ValueError) as e:
                 errors.append(f"{slug}: {e}")
+                self.progress.fail()
         listed = {p["repo"] for p in self.projects()}
         self.state["missing"] = {s: r for s, r in self.state["missing"].items() if s in listed}
         self.state["unresolved"] = [c.get("slug", "categories") for c in conflicts]
@@ -492,7 +516,9 @@ class Store:
             raise ValueError("Write a commit message first.")
         if not self.pending():
             raise ValueError("There is nothing to publish.")
+        self.progress.step("Getting the latest website", "Got the latest website")
         self.pull()
+        self.progress.step("Checking nothing changed elsewhere", "Nothing changed elsewhere, and every project is valid")
         if self.state["unresolved"]:
             raise ValueError("Something changed both here and on GitHub. Press Sync and choose which version to keep.")
         self.check_site_unchanged()
@@ -504,11 +530,14 @@ class Store:
                 raise ValueError(f"{slug}/{STORE} changed on GitHub. Press Sync first.")
         for slug, change in writable.items():
             for path, local in change["uploads"].items():
+                self.progress.step(f"Uploading {slug}/{path}", f"Uploaded {slug}/{path}")
                 self.github.put(slug, path, Path(local).read_bytes(), f"Update {path.rsplit('/', 1)[-1]}")
             text = json.dumps(store_data(change["data"]), indent=2, ensure_ascii=False) + "\n"
+            self.progress.step(f"Writing {slug}/{STORE}", f"Wrote {slug}/{STORE}")
             self.state["seen"][slug] = self.github.put(slug, STORE, text.encode(), f"Update {STORE}")
             self.save_state()
 
+        self.progress.step("Building the pages", "Built the pages")
         catalog = self.catalog()
         (self.clone / site.CATALOG).write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         try:
@@ -516,6 +545,7 @@ class Store:
             self.git("add", "-A")
             changed = bool(self.git("status", "--porcelain").strip())
             if changed:
+                self.progress.step("Committing and pushing the website", "Committed and pushed the website")
                 self.git("commit", "-m", message)
                 self.git("push", "origin", "HEAD:main")
         except GitHubError as e:
@@ -523,7 +553,7 @@ class Store:
             self.git("clean", "-fd")
             hint = " Press Sync, then Publish again." if "rejected" in str(e) else ""
             raise GitHubError(f"The website was not updated: {e}{hint}") from e
-        except Exception:
+        except BaseException:  # including Ctrl-C
             self.git("reset", "--hard", "HEAD")
             self.git("clean", "-fd")
             raise
@@ -532,10 +562,12 @@ class Store:
                     for s in self.state["changes"] if s in self.state["missing"]]
         for slug, change in writable.items():
             for path in change["deletes"]:
+                self.progress.step(f"Deleting {slug}/{path}", f"Deleted {slug}/{path}")
                 try:
                     self.github.delete(slug, path, f"Remove {path.rsplit('/', 1)[-1]}")
                 except GitHubError as e:
                     warnings.append(f"Could not delete {slug}/{path}: {e}")
+                    self.progress.fail()
         self.state.update(changes={}, base={}, removed=[], categories=None, categories_base=None)
         shutil.rmtree(self.dir / "staged", ignore_errors=True)
         shutil.rmtree(self.dir / "cache", ignore_errors=True)

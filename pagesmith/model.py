@@ -16,6 +16,11 @@ IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 RESERVED = {"everything", "all", "pages"}
 
 
+def split_tags(text: str) -> list[str]:
+    """Tags are separated by semicolons or commas. A comma inside a number, as in 2,418, stays."""
+    return [t.strip() for t in re.split(r";|,(?!(?<=\d,)\d{3}\b)", text) if t.strip()]
+
+
 def check_slug(slug: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", slug or ""):
         raise ValueError("The repository name may only use letters, numbers, dots, dashes and underscores.")

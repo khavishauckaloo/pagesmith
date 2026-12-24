@@ -31,4 +31,4 @@ if [ -d "$desktop" ] && [ "${desktop%/}" != "${HOME%/}" ]; then
 else
     echo "No desktop folder found, so no desktop shortcut was added."
 fi
-echo "Installed. Open Pagesmith from your desktop or app menu. To remove it: pagesmith uninstall"
+echo "Installed. Open Pagesmith from your desktop or app menu. In a terminal: pagesmith help. To remove it: pagesmith uninstall"

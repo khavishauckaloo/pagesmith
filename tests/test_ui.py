@@ -10,7 +10,7 @@ from PyQt5.QtTest import QTest  # noqa: E402
 from PyQt5.QtWidgets import QScrollArea  # noqa: F401  # noqa: E402
 
 from pagesmith.__main__ import choose_platform, match_desktop_scale  # noqa: E402
-from pagesmith.ui import split_tags  # noqa: E402
+from pagesmith.model import split_tags  # noqa: E402
 from window import app, click_project, press, reveal, ui, wheel  # noqa: E402, F401
 
 @pytest.mark.parametrize("name", ["category", "kind", "symbol", "platform"])

@@ -4,7 +4,7 @@
 
 [![Tests](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml/badge.svg)](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml)
 
-A desktop app that manages the Projects section of
+A Linux app, with a window and a full command line, that manages the Projects section of
 [khavishauckaloo.github.io](https://khavishauckaloo.github.io)
 ([website source](https://github.com/khavishauckaloo/khavishauckaloo.github.io)). No HTML to write.
 
@@ -13,6 +13,10 @@ A desktop app that manages the Projects section of
 | Screenshots and download links | Categories and types |
 | :---: | :---: |
 | ![Images and downloads](.github/app/images-and-downloads.png) | ![Categories](.github/app/categories.png) |
+
+The same things from a terminal:
+
+![Sync and list in a terminal](.github/app/cli-list.png)
 
 ## Install (Linux)
 
@@ -27,6 +31,9 @@ cd pagesmith
 ```
 
 Open **Pagesmith** from the desktop shortcut or your app menu, or run `pagesmith`. The first launch downloads the website.
+If you only use the terminal, run `pagesmith sync` first; no display is needed.
+
+To update an existing copy: `git pull && ./install.sh`
 
 ## The idea
 
@@ -74,7 +81,7 @@ type and project. The pages are generated from it.
     └── settings.png
 ```
 
-## Using it
+## Using the window
 
 1. **Sync** takes the latest website and each project's `project-store.json` from GitHub.
 2. **Add project**: create the repository on GitHub yourself first, then paste its link. Its files are
@@ -114,6 +121,71 @@ and asks whether to remove it. Nothing is removed without your answer.
 If a project changed both in the app and on GitHub, Sync asks which version to keep. Publish refuses until
 you have synced and chosen, so neither side is overwritten by accident.
 
+## Using the command line
+
+Everything the window does is also a command, with a ✔ for each step. `pagesmith` alone opens the window.
+
+![pagesmith help](.github/app/cli-help.png)
+
+A project is named by its repository or its title, in any capitals. A command that changes a project saves
+it at once, like the **Save** button. Nothing reaches the website until you run `pagesmith publish`.
+(`move-screenshots` is the exception: it commits to the repository straight away, after asking.)
+
+![Adding screenshots and publishing](.github/app/cli-publish.png)
+
+### A new project, start to finish
+
+```sh
+pagesmith sync
+pagesmith add khavishauckaloo/my-tool          # create the repository on GitHub first
+pagesmith edit my-tool --tagline "Does one thing well" --tags "Python, Linux" \
+                       --category Apps --type Automation --description-file about.txt
+pagesmith icon set my-tool ~/Pictures/icon.png
+pagesmith shots add my-tool ~/Pictures/main.png ~/Pictures/settings.png
+pagesmith links fill my-tool                   # from the latest release
+pagesmith preview my-tool
+pagesmith publish -m "Add my-tool"
+```
+
+### Every command
+
+| Command | Does |
+| --- | --- |
+| `status` | what is waiting to be published |
+| `list [SEARCH]` | every project, or those matching a search |
+| `show PROJECT` | one project in full |
+| `preview [PROJECT] [--no-open]` | build the site with your changes and open it |
+| `add LINK [fields]` | load one of your repositories |
+| `edit PROJECT [fields]` | change its details |
+| `remove PROJECT… \| --all` | take projects off the website |
+| `move-screenshots PROJECT… \| --all` | move `.github/screenshot.png` into `.github/app/` |
+| `icon set PROJECT FILE` · `icon remove PROJECT` | the icon |
+| `shots list PROJECT` · `shots add PROJECT FILE…` | screenshots |
+| `shots remove PROJECT SHOT…` | by number or file name |
+| `shots move PROJECT SHOT left\|right\|NUMBER` | reorder the slideshow |
+| `links list PROJECT` · `links fill PROJECT` | download links, or make them from the latest release |
+| `links add PROJECT linux\|windows\|macos URL [--keep-updated]` | add a link |
+| `links edit PROJECT NUMBER [--platform] [--url] [--[no-]keep-updated]` | change a link |
+| `links remove PROJECT NUMBER…` | remove links |
+| `category list` · `add NAME` · `rename OLD NEW` · `delete NAME` | categories |
+| `type add CATEGORY NAME` · `rename CATEGORY OLD NEW` · `delete CATEGORY NAME` | types |
+| `sync [--keep mine\|github] [--remove-missing]` | get the latest from GitHub |
+| `publish [-m MESSAGE] [-y]` | send your changes |
+| `uninstall` | remove Pagesmith |
+
+The fields of `add` and `edit` are `--title`, `--tagline`, `--tags`, `--category`, `--type`, `--symbol`,
+`--note`, and `--description` or `--description-file` (`--description -` reads what you type or pipe in).
+
+### Questions and scripts
+
+Anything that removes something asks first; `-y` answers yes. `publish` asks for the commit message unless
+you give `-m` (with `-y`, it takes the suggested one). `sync` asks which version to keep when both changed, unless you give `--keep`.
+A command exits with 0 when everything worked, 1 when something failed, 2 when it was typed wrong and 130
+after Ctrl-C. `--no-color` or `NO_COLOR` turns colours off.
+
+Only one Pagesmith changes things at a time. While the window is open, commands that only look
+(`status`, `list`, `show`) still work; close the window to run the others.
+
 ## Where things are kept
 
 | Path | Contents |
@@ -141,7 +213,8 @@ python3 -m coverage run -m pytest && python3 -m coverage report
 ```
 
 The tests never touch your real website, repositories or home folder: GitHub is replaced by a stand-in, the
-website by a throwaway git repository, and the window is driven off screen.
+website by a throwaway git repository, the window is driven off screen and every command is run.
+A new button without a matching command fails the tests.
 GitHub Actions runs them on every push, and fails if a line or branch is left untested.
 
 | Module | Job |
@@ -151,6 +224,9 @@ GitHub Actions runs them on every push, and fails if a line or branch is left un
 | `github.py` | GitHub API (through `gh`) and git |
 | `store.py` | unpublished changes, sync and publish |
 | `ui.py` | the window |
+| `cli.py` | the command line |
+| `term.py` | colours, ✔ steps, tables and questions in the terminal |
+| `lock.py` | stops the window and a command changing things at once |
 
 ## License
 
