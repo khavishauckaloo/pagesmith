@@ -1,14 +1,24 @@
-<p align="center"><img src=".github/icon.png" alt="" width="96" height="96"></p>
+<p align="center">
+  <img src=".github/icon.png" width="128" alt="Pagesmith icon">
+</p>
 
-# Pagesmith
+<h1 align="center">Pagesmith</h1>
 
-[![Tests](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml/badge.svg)](https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml)
+<p align="center"><i>Manage your website's Projects section without writing HTML.</i></p>
+
+<p align="center">
+  <a href="https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml"><img src="https://github.com/khavishauckaloo/pagesmith/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/khavishauckaloo/pagesmith/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey" alt="Linux">
+</p>
 
 A Linux app, with a window and a full command line, that manages the Projects section of
 [khavishauckaloo.github.io](https://khavishauckaloo.github.io)
 ([website source](https://github.com/khavishauckaloo/khavishauckaloo.github.io)). No HTML to write.
 
-![The Projects tab](.github/app/projects.png)
+<p align="center">
+  <img src=".github/app/projects.png" alt="The Projects tab">
+</p>
 
 | Screenshots and download links | Categories and types |
 | :---: | :---: |
@@ -16,7 +26,9 @@ A Linux app, with a window and a full command line, that manages the Projects se
 
 The same things from a terminal:
 
-![Sync and list in a terminal](.github/app/cli-list.png)
+<p align="center">
+  <img src=".github/app/cli-list.png" alt="Sync and list in a terminal">
+</p>
 
 ## Install (Linux)
 
@@ -125,13 +137,17 @@ you have synced and chosen, so neither side is overwritten by accident.
 
 Everything the window does is also a command, with a ✔ for each step. `pagesmith` alone opens the window.
 
-![pagesmith help](.github/app/cli-help.png)
+<p align="center">
+  <img src=".github/app/cli-help.png" alt="pagesmith help">
+</p>
 
 A project is named by its repository or its title, in any capitals. A command that changes a project saves
 it at once, like the **Save** button. Nothing reaches the website until you run `pagesmith publish`.
 (`move-screenshots` is the exception: it commits to the repository straight away, after asking.)
 
-![Adding screenshots and publishing](.github/app/cli-publish.png)
+<p align="center">
+  <img src=".github/app/cli-publish.png" alt="Adding screenshots and publishing">
+</p>
 
 ### A new project, start to finish
 
@@ -230,4 +246,4 @@ GitHub Actions runs them on every push, and fails if a line or branch is left un
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Khavish Auckaloo.
